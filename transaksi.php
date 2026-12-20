@@ -4,64 +4,73 @@ require 'koneksi.php';
 $pesan = "";
 $hasil = null;
 
-$barangList =$koneksi->query("SELECT * FROM barang WHERE stok > 0 ORDER BY nama_barang")->fetchAll();
+$barangList = $koneksi->query("SELECT * FROM barang WHERE stok > 0 ORDER BY nama_barang")->fetchAll();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $cartJson =$_POST['cart_data'] ?? '[]';
+    $cartJson = $_POST['cart_data'] ?? '[]';
     $cartItems = json_decode($cartJson, true);
     $bayar = filter_var($_POST['bayar'] ?? null, FILTER_VALIDATE_INT);
 
     $isInputInvalid = false;
-    if (empty($cartItems)) {$isInputInvalid = true;
+    if (!is_array($cartItems) || empty($cartItems)) {
+        $isInputInvalid = true;
     }
-    if ($bayar === false) {$isInputInvalid = true;
-    }
-    if ($bayar < 0) {$isInputInvalid = true;
+    if ($bayar === false || $bayar === null || $bayar < 0) {
+        $isInputInvalid = true;
     }
 
-    if ($isInputInvalid) {$pesan = "Keranjang belanja kosong atau pembayaran tidak valid.";
+    if ($isInputInvalid) {
+        $pesan = "Keranjang belanja kosong atau pembayaran tidak valid.";
     } else {
         try {
             $koneksi->beginTransaction();
 
             $totalBelanja = 0;
 
-            foreach ($cartItems as$item) {
-                $id = (int)$item['id_barang'];
-                $jumlah = (int)$item['jumlah'];
+            foreach ($cartItems as $item) {
+                $id = (int)($item['id_barang'] ?? 0);
+                $jumlah = (int)($item['jumlah'] ?? 0);
 
-                $stmt =$koneksi->prepare("SELECT * FROM barang WHERE id_barang = ? FOR UPDATE");
+                if ($id <= 0 || $jumlah <= 0) {
+                    throw new Exception("Data barang di keranjang tidak valid.");
+                }
+
+                $stmt = $koneksi->prepare("SELECT * FROM barang WHERE id = ? FOR UPDATE");
                 $stmt->execute([$id]);
-                $barang =$stmt->fetch();
+                $barang = $stmt->fetch();
 
                 if (!$barang) {
                     throw new Exception("Barang tidak ditemukan.");
                 }
 
-                if ($jumlah >$barang['stok']) {
+                if ($jumlah > (int)$barang['stok']) {
                     throw new Exception("Stok tidak mencukupi untuk barang: " . $barang['nama_barang']);
                 }
 
-                $totalBelanja += ($barang['harga'] *$jumlah);
+                $totalBelanja += ((int)$barang['harga'] * $jumlah);
             }
 
-            if ($bayar <$totalBelanja) {
+            if ($bayar < $totalBelanja) {
                 throw new Exception("Uang pembayaran kurang dari total belanja.");
             }
 
-            $kembalian = $bayar -$totalBelanja;
+            $kembalian = $bayar - $totalBelanja;
 
-            $stmt =$koneksi->prepare("INSERT INTO penjualan (total, bayar, kembalian) VALUES (?, ?, ?)");
-            $stmt->execute([$totalBelanja, $bayar,$kembalian]);
-            $idPenjualan =$koneksi->lastInsertId();
+            $stmt = $koneksi->prepare("INSERT INTO penjualan (total, bayar, kembalian) VALUES (?, ?, ?)");
+            $stmt->execute([$totalBelanja, $bayar, $kembalian]);
+            $idPenjualan = $koneksi->lastInsertId();
 
-            foreach ($cartItems as $item) {$id = (int)$item['id_barang'];$jumlah = (int)$item['jumlah'];$harga = (int)$item['harga'];$subtotal = $harga * $jumlah;
+            foreach ($cartItems as $item) {
+                $id = (int)$item['id_barang'];
+                $jumlah = (int)$item['jumlah'];
+                $harga = (int)$item['harga'];
+                $subtotal = $harga * $jumlah;
 
-                $stmtDetail =$koneksi->prepare("INSERT INTO detail_penjualan (id_penjualan, id_barang, jumlah, harga, subtotal) VALUES (?, ?, ?, ?, ?)");
-                $stmtDetail->execute([$idPenjualan, $id,$jumlah, $harga,$subtotal]);
+                $stmtDetail = $koneksi->prepare("INSERT INTO detail_penjualan (id_penjualan, id_barang, jumlah, harga, subtotal) VALUES (?, ?, ?, ?, ?)");
+                $stmtDetail->execute([$idPenjualan, $id, $jumlah, $harga, $subtotal]);
 
-                $stmtStock =$koneksi->prepare("UPDATE barang SET stok = stok - ? WHERE id_barang = ?");
-                $stmtStock->execute([$jumlah,$id]);
+                $stmtStock = $koneksi->prepare("UPDATE barang SET stok = stok - ? WHERE id = ?");
+                $stmtStock->execute([$jumlah, $id]);
             }
 
             $koneksi->commit();
@@ -74,11 +83,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ];
             $pesan = "Transaksi berhasil disimpan!";
         } catch (Exception $e) {
-            if ($koneksi->inTransaction()) {$koneksi->rollBack();
+            if ($koneksi->inTransaction()) {
+                $koneksi->rollBack();
             }
-            if ($e instanceof PDOException) {$pesan = "Terjadi kesalahan database.";
+            if ($e instanceof PDOException) {
+                $pesan = "Terjadi kesalahan database.";
             } else {
-                $pesan =$e->getMessage();
+                $pesan = $e->getMessage();
             }
         }
     }
@@ -91,7 +102,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <meta charset="UTF-8">
     <title>Minimarket Johannes</title>
     <style>
-        * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        *, *::before, *::after { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
         body { background-color: #f3f4f6; margin: 0; padding: 40px 20px; color: #1f2937; }
         .pos-card { max-width: 650px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e5e7eb; padding: 28px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); }
         .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; }
@@ -152,14 +163,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <label>Pilih Barang</label>
             <div class="select-row">
                 <select id="selectBarang">
-                    <?php foreach ($barangList as$b): ?>
-                    <option value="<?= (int)$b['id_barang'] ?>" 
-                            data-nama="<?= htmlspecialchars($b['nama_barang']) ?>" 
-                            data-harga="<?= (int)$b['harga'] ?>"
-                            data-stok="<?= (int)$b['stok'] ?>">
-                        <?= htmlspecialchars($b['nama_barang']) ?> - Rp <?= number_format($b['harga'], 0, ',', '.') ?> (Stok: <?=$b['stok'] ?>)
-                    </option>
-                    <?php endforeach; ?>
+                    <?php if (!empty($barangList)): ?>
+                        <?php foreach ($barangList as $b): ?>
+                        <option value="<?= (int)$b['id'] ?>"
+                                data-nama="<?= htmlspecialchars($b['nama_barang']) ?>"
+                                data-harga="<?= (int)$b['harga'] ?>"
+                                data-stok="<?= (int)$b['stok'] ?>">
+                            <?= htmlspecialchars($b['nama_barang']) ?> - Rp <?= number_format((int)$b['harga'], 0, ',', '.') ?> (Stok: <?= (int)$b['stok'] ?>)
+                        </option>
+                        <?php endforeach; ?>
+                    <?php else: ?>
+                        <option value="">Belum ada barang stok tersedia</option>
+                    <?php endif; ?>
                 </select>
                 <button type="button" class="btn-add" onclick="tambahBarang()">+ Tambah</button>
             </div>
@@ -211,12 +226,12 @@ let cart = [];
 function tambahBarang() {
     const select = document.getElementById('selectBarang');
     const selectedOption = select.options[select.selectedIndex];
-    if (!selectedOption) return;
+    if (!selectedOption || !selectedOption.value) return;
 
     const id_barang = selectedOption.value;
     const nama_barang = selectedOption.getAttribute('data-nama');
-    const harga = parseInt(selectedOption.getAttribute('data-harga')) || 0;
-    const stok = parseInt(selectedOption.getAttribute('data-stok')) || 0;
+    const harga = parseInt(selectedOption.getAttribute('data-harga'), 10) || 0;
+    const stok = parseInt(selectedOption.getAttribute('data-stok'), 10) || 0;
 
     let existingItem = cart.find(item => item.id_barang === id_barang);
     if (existingItem) {
@@ -307,7 +322,7 @@ function hitungTotalDanKembalian() {
         totalBelanja += (item.harga * item.jumlah);
     });
 
-    const bayar = parseInt(document.getElementById('inputBayar').value) || 0;
+    const bayar = parseInt(document.getElementById('inputBayar').value, 10) || 0;
     const kembalian = bayar - totalBelanja;
 
     if (bayar >= totalBelanja && totalBelanja > 0) {
